@@ -14,18 +14,20 @@ from mcp_spendee.client import (
 )
 from mcp_spendee.config import Settings
 from mcp_spendee.diagnostics import CallTrace, configure_logging, current_trace, event, span
+from mcp_spendee.management import BudgetChanges, BudgetSettings
 
 mcp = FastMCP(
     "Spendee",
     instructions=(
-        "Read personal finance data from Spendee. Preview move_transaction before passing its "
-        "preview_token. Always preview create_transaction "
-        "before confirming it, and use a unique request_id for each intended write."
+        "Read personal finance data from Spendee. Preview wallet and budget writes and "
+        "move_transaction before passing the preview_token. Always preview create_transaction "
+        "before confirming it, and use a unique request_id for each intended transaction create."
     ),
 )
 
 _settings = Settings.from_env()
 _gateway = SpendeeGateway(_settings)
+_MANAGEMENT_WRITES = {"create_wallet", "update_wallet", "create_budget", "update_budget"}
 
 
 async def _run_tool(function: Callable[..., Any], **kwargs: Any) -> Any:
@@ -43,6 +45,11 @@ async def _run_tool(function: Callable[..., Any], **kwargs: Any) -> Any:
             tool=function.__name__,
             mcp_request_id=request_id,
             confirm=kwargs.get("confirm") if function.__name__ == "create_transaction" else None,
+            has_preview_token=(
+                bool(kwargs.get("preview_token"))
+                if function.__name__ in _MANAGEMENT_WRITES
+                else None
+            ),
         )
 
         def worker() -> Any:
@@ -50,7 +57,13 @@ async def _run_tool(function: Callable[..., Any], **kwargs: Any) -> Any:
             try:
                 with span("worker", tool=function.__name__):
                     result = function(**kwargs)
-                    if isinstance(result, dict) and result.get("status") in {
+                    if function.__name__ in _MANAGEMENT_WRITES:
+                        event(
+                            "management_result",
+                            status=result["status"],
+                            after_cancel=trace.cancelled.is_set(),
+                        )
+                    elif isinstance(result, dict) and result.get("status") in {
                         "preview",
                         "created",
                         "existing",
@@ -104,6 +117,94 @@ def spendee_status() -> dict[str, object]:
 async def list_wallets() -> list[dict[str, Any]]:
     """List Spendee wallets with Firestore-compatible IDs and currencies."""
     return await _run_tool(_gateway.list_wallets)
+
+
+@mcp.tool()
+async def create_wallet(
+    name: str,
+    currency: str,
+    starting_balance: str | float = "0",
+    color: str | None = None,
+    preview_token: str | None = None,
+) -> dict[str, Any]:
+    """Preview or create a manual wallet visible in Spendee.
+
+    Use a Spendee currency code such as RUB. Starting balance may be negative.
+    Color is optional and takes #RRGGBB. First omit preview_token. Check the
+    preview, then repeat the same arguments with its token. Retry an uncertain
+    create with that same token.
+    """
+    return await _run_tool(
+        _gateway.create_wallet,
+        name=name,
+        currency=currency,
+        starting_balance=starting_balance,
+        color=color,
+        preview_token=preview_token,
+    )
+
+
+@mcp.tool()
+async def update_wallet(
+    wallet_id: ResourceId,
+    name: str | None = None,
+    starting_balance: str | float | None = None,
+    color: str | None = None,
+    preview_token: str | None = None,
+) -> dict[str, Any]:
+    """Preview or edit the name, starting balance or color of an owned manual wallet.
+
+    Use an ID from list_wallets. Changing the starting balance shifts the wallet
+    balance by the same amount. Omit fields to keep their current values. First
+    omit preview_token, review before and after, then repeat with its token.
+    """
+    return await _run_tool(
+        _gateway.update_wallet,
+        wallet_id=wallet_id,
+        name=name,
+        starting_balance=starting_balance,
+        color=color,
+        preview_token=preview_token,
+    )
+
+
+@mcp.tool()
+async def list_budgets() -> list[dict[str, Any]]:
+    """List budgets with their limits, periods, and wallet, category and label filters."""
+    return await _run_tool(_gateway.list_budgets)
+
+
+@mcp.tool()
+async def create_budget(
+    settings: BudgetSettings, preview_token: str | None = None
+) -> dict[str, Any]:
+    """Preview or create a custom budget with a positive limit and a start date.
+
+    Dates use YYYY-MM-DD. A one-time budget also requires end_date. Use IDs
+    from list_wallets, list_categories (expense) and list_labels. An omitted or
+    empty filter includes all items of that type. First omit preview_token.
+    Check the preview, then repeat the same settings with its token. Retry an
+    uncertain create with that same token.
+    """
+    return await _run_tool(_gateway.create_budget, settings=settings, preview_token=preview_token)
+
+
+@mcp.tool()
+async def update_budget(
+    budget_id: ResourceId, changes: BudgetChanges, preview_token: str | None = None
+) -> dict[str, Any]:
+    """Preview or edit a budget by ID from list_budgets.
+
+    Omitted settings are kept. Pass [] for a filter to include all items of
+    that type. Switching from once to a recurring period clears end_date.
+    First omit preview_token, review before and after, then repeat with its token.
+    """
+    return await _run_tool(
+        _gateway.update_budget,
+        budget_id=budget_id,
+        changes=changes,
+        preview_token=preview_token,
+    )
 
 
 @mcp.tool()
