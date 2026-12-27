@@ -34,6 +34,11 @@ async def test_server_exposes_expected_tools(client_session: ClientSession) -> N
     assert {tool.name for tool in result.tools} == {
         "spendee_status",
         "list_wallets",
+        "create_wallet",
+        "update_wallet",
+        "list_budgets",
+        "create_budget",
+        "update_budget",
         "list_labels",
         "list_categories",
         "list_transactions",

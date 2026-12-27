@@ -1,9 +1,9 @@
 # mcp-spendee
 
 An unofficial Model Context Protocol (MCP) server for
-[Spendee](https://www.spendee.com/). It lets MCP clients inspect wallets,
-categories, and transactions, create income or expense transactions, and move
-existing transactions between manual wallets.
+[Spendee](https://www.spendee.com/). It lets MCP clients manage manual wallets
+and budgets, inspect categories and transactions, create income or expense
+transactions, and move existing transactions between manual wallets.
 
 > [!WARNING]
 > Spendee does not publish a supported public API. This server uses a
@@ -15,6 +15,11 @@ existing transactions between manual wallets.
 
 - `spendee_status` — check local configuration without logging in or exposing secrets.
 - `list_wallets` — list Firestore wallet IDs, names, states, and currencies.
+- `create_wallet` — preview or create a manual wallet.
+- `update_wallet` — preview or edit a manual wallet's name, starting balance, or color.
+- `list_budgets` — list budgets, their limits, and their filters.
+- `create_budget` — preview or create a custom budget.
+- `update_budget` — preview or change settings on an existing budget.
 - `list_labels` — list modern Spendee labels stored in Firestore.
 - `list_categories` — list and optionally filter categories.
 - `list_transactions` — list and optionally filter transactions.
@@ -53,6 +58,27 @@ ISO `currency`. The preview resolves Spendee's current exchange rate and shows
 both the wallet amount and the original amount. Repeat the confirmed call with
 the preview's `foreign_rate` in `exchange_rate`; this pins the exact conversion
 that was reviewed instead of silently fetching a newer rate.
+
+## Managing wallets and budgets
+
+Call a write tool without `preview_token` to review the proposed record. For edits,
+the preview includes the previous settings. Repeat the same arguments with the
+returned token to apply the change. Reuse the same token after a timeout. An
+edit whose record changed after the preview requires a fresh preview unless
+the requested values are already present.
+
+New manual wallets are added to the user's visible wallets in the same Firestore
+commit. A wallet's starting balance can be negative. Editing it shifts the
+wallet balance by the same amount. Existing wallet currencies are read-only.
+
+Provide `name`, `limit`, `currency`, and `start_date` in `create_budget.settings`.
+Use a decimal string such as `"125.50"` for an exact amount. The default period
+is `month`. The other periods are `once`, `day`, `week`, `every two weeks`, and
+`year`. Provide an `end_date` for `once`; both dates use `YYYY-MM-DD`.
+In `update_budget.changes`, omitted values keep their current settings. An
+empty `wallet_ids`, `category_ids`, or `label_ids` array clears that filter.
+Use IDs from the corresponding list tools. Budget category filters accept
+expense categories. Spendee subscription limits apply to wallet and budget creation.
 
 ## Moving an existing transaction
 
@@ -194,8 +220,8 @@ make test
 - Credentials are read only from environment variables.
 - Status output never includes credentials.
 - Transaction amounts must be positive; `transaction_type` determines the sign.
-- Creates require both `confirm=true` and a non-empty `request_id`. Moves require
-  the token from a matching preview.
+- Transaction creates require both `confirm=true` and a non-empty `request_id`.
+  Wallet and budget writes and transaction moves require a matching preview token.
 - The request cache handles immediate retries, and the Firestore content check
   prevents exact duplicates across request IDs and server restarts.
 

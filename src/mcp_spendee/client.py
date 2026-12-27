@@ -15,6 +15,7 @@ from spendee import Spendee, SpendeeFirestoreError
 from spendee.exceptions import SpendeeError
 from spendee.firestore import _decode_document
 
+from mcp_spendee import management
 from mcp_spendee.config import Settings
 from mcp_spendee.diagnostics import check_cancelled, event, resource_tag, span
 from mcp_spendee.move import move_firestore_transaction
@@ -29,6 +30,12 @@ class SpendeeClientError(RuntimeError):
 
 class _ConfiguredSpendee(Spendee):
     """Spendee client authenticated directly with Firebase for Firestore access."""
+
+    create_firestore_wallet = management.create_wallet
+    update_firestore_wallet = management.update_wallet
+    list_firestore_budgets = management.list_budgets
+    create_firestore_budget = management.create_budget
+    update_firestore_budget = management.update_budget
 
     def __init__(
         self,
@@ -69,6 +76,7 @@ class _ConfiguredSpendee(Spendee):
             "verifyPassword",
             "token",
             "wallets",
+            "budgets",
             "categories",
             "labels",
             "transactions",
@@ -422,6 +430,21 @@ class SpendeeGateway:
 
     def list_labels(self) -> list[dict[str, str]]:
         return self._call("list_labels")
+
+    def create_wallet(self, **kwargs: Any) -> dict[str, Any]:
+        return self._call("create_firestore_wallet", **kwargs)
+
+    def update_wallet(self, **kwargs: Any) -> dict[str, Any]:
+        return self._call("update_firestore_wallet", **kwargs)
+
+    def list_budgets(self) -> list[dict[str, Any]]:
+        return self._call("list_firestore_budgets")
+
+    def create_budget(self, **kwargs: Any) -> dict[str, Any]:
+        return self._call("create_firestore_budget", **kwargs)
+
+    def update_budget(self, **kwargs: Any) -> dict[str, Any]:
+        return self._call("update_firestore_budget", **kwargs)
 
     def list_categories(
         self,
